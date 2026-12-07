@@ -27,23 +27,38 @@ const BASE_URL = process.env.GETSNAP_BASE_URL ?? "https://api.getsnap.dev";
  */
 const MAX_INLINE_BYTES = 1_500_000;
 
+const NO_KEY_MESSAGE =
+  "getsnap-mcp: GETSNAP_API_KEY is not set.\n" +
+  "Get a free key (100 captures a month) at https://getsnap.dev\n" +
+  'Then add it to your client config, e.g. "env": { "GETSNAP_API_KEY": "sk_live_..." }';
+
 if (!API_KEY) {
+  // Warn, but keep going. Listing tools needs no credentials, and
+  // directories, aggregators and sandboxes enumerate a server by
+  // starting it with no environment at all - mcp.so does exactly
+  // this. Exiting here meant tools/list was never answered and every
+  // such listing showed no tools. The key is checked when a tool is
+  // actually called instead, which still tells a person what is
+  // wrong the first time they try to capture anything.
+  //
   // stderr, not stdout: stdout is the JSON-RPC channel and anything
   // written there that is not a message corrupts the stream.
-  console.error(
-    "getsnap-mcp: GETSNAP_API_KEY is not set.\n" +
-      "Get a free key (100 captures a month) at https://getsnap.dev\n" +
-      'Then add it to your client config, e.g. "env": { "GETSNAP_API_KEY": "sk_live_..." }',
-  );
-  process.exit(1);
+  console.error(NO_KEY_MESSAGE);
+}
+
+/** Throws the setup message. Called by anything that spends credits. */
+function requireKey(): string {
+  if (!API_KEY) throw new Error(NO_KEY_MESSAGE);
+  return API_KEY;
 }
 
 type Json = Record<string, unknown>;
 
 async function api(path: string, body: Json): Promise<Json> {
+  const key = requireKey();
   const res = await fetch(`${BASE_URL}${path}`, {
     method: "POST",
-    headers: { "content-type": "application/json", "x-api-key": API_KEY! },
+    headers: { "content-type": "application/json", "x-api-key": key },
     body: JSON.stringify(body),
   });
   const text = await res.text();
@@ -63,7 +78,8 @@ async function api(path: string, body: Json): Promise<Json> {
 }
 
 async function apiGet(path: string): Promise<Json> {
-  const res = await fetch(`${BASE_URL}${path}`, { headers: { "x-api-key": API_KEY! } });
+  const key = requireKey();
+  const res = await fetch(`${BASE_URL}${path}`, { headers: { "x-api-key": key } });
   const parsed = (await res.json()) as Json;
   if (!res.ok) throw new Error(`getSnap ${res.status}: ${String(parsed.message ?? parsed.error)}`);
   return parsed;

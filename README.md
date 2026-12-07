@@ -128,8 +128,12 @@ what it will cost before it does.
 | `GETSNAP_API_KEY` | yes | — |
 | `GETSNAP_BASE_URL` | no | `https://api.getsnap.dev` |
 
-Without a key the server exits immediately with a message explaining
-where to get one, rather than starting and failing on first use.
+Without a key the server still starts and still advertises its tools —
+listing tools needs no credentials, and directories and sandboxes
+enumerate a server by running it with no environment at all. It warns
+on stderr at startup, and any tool that spends credits returns the same
+message as an error, so the first capture you try tells you what is
+missing and where to get it.
 
 ## Examples
 
