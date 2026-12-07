@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Lets a run be re-triggered from the Actions tab. A run that fails
+  # at startup produces no jobs, so GitHub refuses to re-run it - and
+  # without this the only way to retry is an empty commit. Happened on
+  # 2026-12-07: "An unexpected error has occurred", GitHub's own, with
+  # the workflow file unchanged since the previous green run.
+  workflow_dispatch:
 
 jobs:
   build:
