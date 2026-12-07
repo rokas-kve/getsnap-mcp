@@ -4,8 +4,8 @@
 
 Official [MCP](https://modelcontextprotocol.io) server for
 [getSnap.dev](https://getsnap.dev). Gives Claude and other agents the
-ability to capture a web page, compare two pages and audit one for
-accessibility.
+ability to capture a web page, render one as a PDF, compare two pages
+and audit one for accessibility.
 
 The capture tools return **the image itself**, not a link to it. A model
 can look at the page it just asked for, so "screenshot this and tell me
@@ -21,9 +21,12 @@ what's broken" works in a single turn.
 - **`compare_pages`** — visual diff of two URLs: similarity score plus the
   overlay, inline
 - **`audit_accessibility`** — axe-core in a real browser: WCAG 2.0/2.1/2.2
-  violations by severity
+  A/AA/AAA, Section 508 and best-practice violations by severity
 - **`check_usage`** — credits used and remaining, costs nothing
-- Cookie banner removal and ad blocking are on for every capture
+- Cookie banner removal and ad blocking are on by default for the capture
+  tools. The accessibility audit deliberately does neither — stripping
+  overlays would hide from axe-core the elements a real user with a
+  screen reader actually meets
 - Free tier: 100 captures a month, no card
 
 ## Install
@@ -55,7 +58,42 @@ claude mcp add getsnap --env GETSNAP_API_KEY=sk_live_... -- npx -y getsnap-mcp
 }
 ```
 
-The same block works in any client that speaks MCP over stdio.
+### Cursor
+
+The same `mcpServers` block, in `.cursor/mcp.json` in the project root,
+or `~/.cursor/mcp.json` to have it in every project.
+
+### VS Code
+
+VS Code is different in three ways at once, and a block copied from any
+other client's documentation will sit there and never load. The file is
+`.vscode/mcp.json`, the top-level key is `servers` rather than
+`mcpServers`, and each entry needs an explicit `"type": "stdio"`:
+
+```json
+{
+  "servers": {
+    "getsnap": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "getsnap-mcp"],
+      "env": { "GETSNAP_API_KEY": "sk_live_..." }
+    }
+  }
+}
+```
+
+VS Code also takes an `inputs` array, which keeps the key out of the file
+altogether — it prompts once and stores the value itself, so
+`.vscode/mcp.json` is safe to commit. See the
+[setup guide](https://getsnap.dev/mcp.html) for that form and for any
+other stdio client.
+
+> **Do not commit the key.** `.cursor/mcp.json` and `.vscode/mcp.json`
+> live inside a project, so a key pasted into one is a key in your git
+> history. Use the `inputs` form above or add the file to `.gitignore`.
+> If one is already committed, roll the key in your dashboard — rewriting
+> history does not get it back off whatever already cloned it.
 
 ## Tools
 
