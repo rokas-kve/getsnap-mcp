@@ -6,12 +6,12 @@
     "url": "https://github.com/rokas-kve/getsnap-mcp",
     "source": "github"
   },
-  "version": "1.14.5",
+  "version": "1.15.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "getsnap-mcp",
-      "version": "1.14.5",
+      "version": "1.15.0",
       "transport": {
         "type": "stdio"
       },
