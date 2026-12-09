@@ -1,6 +1,7 @@
 # getsnap-mcp
 
 [![Getsnap MCP server](https://mcprush.com/badge/getsnap-mcp/compact.svg)](https://mcprush.com/to/getsnap-mcp?ref=badge)
+[![dev.getsnap/getsnap — listed on Serverdex](https://serverdex.io/brand/badge.svg)](https://serverdex.io/server/dev-getsnap-getsnap?utm_source=badge)
 
 Official [MCP](https://modelcontextprotocol.io) server for
 [getSnap.dev](https://getsnap.dev). Gives Claude and other agents the
