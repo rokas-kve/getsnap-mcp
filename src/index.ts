@@ -15,7 +15,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 
-const VERSION = "1.16.1";
+const VERSION = "1.16.2";
 const API_KEY = process.env.GETSNAP_API_KEY;
 const BASE_URL = process.env.GETSNAP_BASE_URL ?? "https://api.getsnap.dev";
 
@@ -202,6 +202,8 @@ server.registerTool(
       format: z.enum(["png", "jpeg", "webp"]).default("png")
         .describe("jpeg is markedly smaller and usually enough to read a layout"),
       full_page: z.boolean().default(false).describe("Capture the whole scrollable page, not just the viewport"),
+      lazy_load: z.boolean().optional()
+        .describe("Scroll the page before capturing so lazy-loaded images and animations render. On by default for full_page, where skipping it leaves large parts of a long page blank."),
       device: z.enum(["desktop", "mobile", "tablet"]).default("desktop"),
       viewport_width: z.number().int().min(320).max(3840).optional(),
       viewport_height: z.number().int().min(200).max(2160).optional(),
@@ -212,8 +214,25 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   async (args) => {
-    const { return_image, format, ...rest } = args;
-    const out = await api("/v1/screenshot", { ...rest, format, remove_popups: true, block_ads: true });
+    const { return_image, format, lazy_load, ...rest } = args;
+    // A full-page capture that never scrolls gets whatever happened to
+    // be in the viewport's reach. On stripe.com that was about three
+    // quarters of the page - the rest, footer included, came back
+    // blank, because the images and animations below the fold are only
+    // fetched when they scroll into view. /v1/diff has always set this;
+    // /v1/screenshot defaults it off, and this tool never sent it.
+    //
+    // Only sent when it applies: the API ignores it without full_page,
+    // but it is part of the capture cache key, so sending it for a
+    // viewport shot would split the cache for no benefit.
+    const scroll = lazy_load ?? rest.full_page;
+    const out = await api("/v1/screenshot", {
+      ...rest,
+      format,
+      remove_popups: true,
+      block_ads: true,
+      ...(scroll ? { lazy_load: true } : {}),
+    });
     const url = String(out.url);
     const cached = out.cached === true;
     const note = `${url}\n${cached ? "Served from cache - no credit spent." : "1 credit spent."}`;

@@ -172,12 +172,26 @@ const tall = text(await client.callTool({
 assert.match(tall, /375x20694/, `an unreadable capture must say its size:\n${tall}`);
 assert.match(tall, /too small to read/, `no legibility warning on a 55:1 image:\n${tall}`);
 
+// A full-page capture must scroll first, or the parts of a long page
+// that load on scroll come back blank - three quarters of stripe.com
+// did. The option is part of the capture cache key, so it is only sent
+// when it applies.
+assert.equal(seen["/v1/screenshot"].lazy_load, true, "full_page must scroll before capturing");
+
 const normal = text(await client.callTool({
   name: "capture_screenshot",
   arguments: { url: "https://normal.example" },
 }));
 assert.doesNotMatch(normal, /too small to read/, `warned about an ordinary 16:9 capture:\n${normal}`);
+assert.equal("lazy_load" in seen["/v1/screenshot"], false, "a viewport capture must not split the cache with lazy_load");
+
+const asked = text(await client.callTool({
+  name: "capture_screenshot",
+  arguments: { url: "https://normal.example", lazy_load: true },
+}));
+assert.ok(asked.length > 0);
+assert.equal(seen["/v1/screenshot"].lazy_load, true, "an explicit lazy_load must be honoured without full_page");
 
 await client.close();
 stub.close();
-console.log("ok - 16 contract assertions against the API's documented response shapes");
+console.log("ok - 19 contract assertions against the API's documented response shapes");
