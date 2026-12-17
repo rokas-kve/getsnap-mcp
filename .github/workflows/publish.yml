@@ -78,7 +78,7 @@ jobs:
         run: |
           set -euo pipefail
           TARBALL="https://registry.npmjs.org/getsnap-mcp/-/getsnap-mcp-${VERSION}.tgz"
-          for i in $(seq 1 20); do
+          for i in $(seq 1 40); do
             META=no; FILE=no
             curl -sf "https://registry.npmjs.org/getsnap-mcp/${VERSION}" >/dev/null 2>&1 && META=yes
             curl -sfI "$TARBALL" >/dev/null 2>&1 && FILE=yes
@@ -86,12 +86,18 @@ jobs:
               echo "npm has ${VERSION}, metadata and tarball both (after ${i} checks)"
               exit 0
             fi
-            echo "  not ready yet (${i}/20): metadata=$META tarball=$FILE"
+            echo "  not ready yet (${i}/40): metadata=$META tarball=$FILE"
             sleep 15
           done
-          echo "!! npm did not fully expose ${VERSION} within 5 minutes"
+          echo "!! npm has not fully exposed ${VERSION} after 10 minutes"
           echo "   metadata=$META tarball=$FILE"
-          exit 1
+          echo "Continuing to the registry step anyway, which has its own guard."
+          echo "Failing here is worse than being early: it skips the registry"
+          echo "publish, and the registry cannot then be finished without"
+          echo "burning a version number. That happened to 1.16.1 on"
+          echo "2026-12-17 - npm had the version within the minute as seen"
+          echo "from outside, and this runner's edge reported 404 on both"
+          echo "the metadata and the tarball for the full five minutes."
 
       - name: Publish metadata to the MCP Registry
         if: inputs.registry
