@@ -28,6 +28,15 @@ jobs:
         # and see the tools, which is the thing that actually breaks.
         run: node test/smoke.mjs
 
+      - name: Output matches the API's response shapes
+        # Four fields were read or sent under the wrong name for as long
+        # as these tools existed, and every one failed silently: `??`
+        # printed "?", and zod dropped an option sent in the wrong place.
+        # The two repos cannot import from each other, so this stubs the
+        # API with its documented response bodies and reads what the
+        # server prints.
+        run: node test/contract.mjs
+
       - name: server.json agrees with package.json
         # The registry rejects a publish where mcpName and the server
         # name differ, and refuses to replace a published version - so

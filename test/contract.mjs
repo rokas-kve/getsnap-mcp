@@ -1,0 +1,181 @@
+/**
+ * Does what this server prints match what the API actually sends?
+ *
+ * Every defect this test was written for was the same mistake: the
+ * server read a field the API does not have, or sent one where the API
+ * does not look, and nothing failed. `??` fallbacks and zod's habit of
+ * stripping unknown keys turned each of them into a silent wrong answer
+ * rather than an error. Found on 2026-12-17, all four at once, by
+ * running the three tools for screenshots and reading the output:
+ *
+ *   - similarity arrives as 0-100 and was scaled again, so an 86.64%
+ *     match printed as "Similarity: 8664.00%";
+ *   - the pixel count is `changed_pixels`, the server read
+ *     `diff_pixels`, so it printed "?" every time;
+ *   - `full_page` is a shared option on /v1/diff and was sent inside
+ *     `before` and `after`, where zod dropped it, so full-page
+ *     comparison never once happened;
+ *   - the audit prints violation counts, while its own description
+ *     promises "the elements responsible".
+ *
+ * So the stub below is not a mock of convenience. Its response bodies
+ * are copied from the response schemas in the API repo
+ * (`src/routes/diff.ts`, `src/routes/audit.ts`,
+ * `src/routes/screenshot.ts`) and are the contract. Change a field name
+ * there and this goes red here, which is the whole point: the two repos
+ * cannot import from each other, so the only alternative is noticing by
+ * hand, and nobody did for as long as these tools have existed.
+ */
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { createServer } from "node:http";
+import { crc32 } from "node:zlib";
+import assert from "node:assert/strict";
+
+/**
+ * A PNG header and nothing else. imageSize() reads bytes 16-24 and
+ * stops, and no part of the server decodes pixels, so a real image
+ * would only make the test slower - 20,694 rows of white is 7.8 MB.
+ */
+function png(width, height) {
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const ihdr = Buffer.alloc(25);
+  ihdr.writeUInt32BE(13, 0);
+  ihdr.write("IHDR", 4);
+  ihdr.writeUInt32BE(width, 8);
+  ihdr.writeUInt32BE(height, 12);
+  ihdr[16] = 8;       // bit depth
+  ihdr[17] = 6;       // RGBA
+  ihdr.writeUInt32BE(crc32(ihdr.subarray(4, 21)), 21);
+  const iend = Buffer.alloc(12);
+  iend.write("IEND", 4);
+  iend.writeUInt32BE(crc32(iend.subarray(4, 8)), 8);
+  return Buffer.concat([sig, ihdr, iend]);
+}
+
+const seen = {};
+let base = "";
+
+const stub = createServer((req, res) => {
+  if (req.method === "GET" && req.url.startsWith("/img/")) {
+    const [w, h] = req.url.slice(5).replace(".png", "").split("x").map(Number);
+    res.writeHead(200, { "content-type": "image/png" });
+    res.end(png(w, h));
+    return;
+  }
+  let body = "";
+  req.on("data", (c) => (body += c));
+  req.on("end", () => {
+    seen[req.url] = JSON.parse(body || "{}");
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(reply(req.url, seen[req.url])));
+  });
+});
+
+function reply(path, sent) {
+  if (path === "/v1/diff") {
+    // Shape and field names: diffResponseSchema in src/routes/diff.ts.
+    return {
+      before_url: `${base}/img/1280x720.png`,
+      after_url: `${base}/img/1280x720.png`,
+      diff_url: `${base}/img/1280x720.png`,
+      similarity: 86.64,
+      changed_pixels: 149629,
+      total_pixels: 921600,
+      width: 1280,
+      height: 720,
+      before_cached: false,
+      after_cached: false,
+      request_id: "req_contract",
+      response_time_ms: 1,
+      credits_charged: 2,
+    };
+  }
+  if (path === "/v1/audit") {
+    // Shape: auditResponseSchema in src/routes/audit.ts, nodes[].target
+    // from AxeNode in src/workers/audit.ts.
+    return {
+      url: "https://example.com",
+      page_title: "Example",
+      http_status: 200,
+      violations: [{
+        id: "image-alt",
+        impact: "critical",
+        help: "Images must have alternative text",
+        nodes: [
+          { target: ["img.logo"] },
+          { target: ["#nav img"] },
+          { target: ["td img.story"] },
+          { target: [".sidebar img"] },
+        ],
+      }],
+      incomplete: [],
+      passes_count: 1,
+      inapplicable_count: 1,
+      summary: { total_violations: 1, critical: 1, serious: 0, moderate: 0, minor: 0 },
+      audit_ms: 1,
+      request_id: "req_contract",
+      response_time_ms: 1,
+      credits_charged: 1,
+    };
+  }
+  // /v1/screenshot - screenshotResponseSchema. Tall when full_page is on,
+  // which is how the real 375x20694 capture arrived.
+  return { url: `${base}/img/${sent.full_page ? "375x20694" : "1280x720"}.png`, cached: false, request_id: "req_contract" };
+}
+
+await new Promise((r) => stub.listen(0, "127.0.0.1", r));
+base = `http://127.0.0.1:${stub.address().port}`;
+
+const client = new Client({ name: "contract", version: "0" });
+await client.connect(new StdioClientTransport({
+  command: "node",
+  args: ["dist/index.js"],
+  env: { ...process.env, GETSNAP_API_KEY: "sk_live_contract_test_only", GETSNAP_BASE_URL: base },
+}));
+
+const text = (r) => r.content.filter((c) => c.type === "text").map((c) => c.text).join("\n");
+
+// --- compare_pages ----------------------------------------------------
+const diff = text(await client.callTool({
+  name: "compare_pages",
+  arguments: { before_url: "https://a.example", after_url: "https://b.example", full_page: true },
+}));
+assert.match(diff, /Similarity: 86\.64%/, `similarity scaled wrongly:\n${diff}`);
+assert.doesNotMatch(diff, /8664/, `similarity multiplied twice:\n${diff}`);
+assert.match(diff, /Pixels changed: 149,629 of 921,600/, `changed_pixels not read:\n${diff}`);
+assert.match(diff, /Compared at: 1280x720/, `dimensions not reported:\n${diff}`);
+
+const sentDiff = seen["/v1/diff"];
+assert.equal(sentDiff.full_page, true, "full_page must be sent as a shared top-level option");
+assert.equal("full_page" in sentDiff.before, false, "full_page inside `before` is silently dropped by the API");
+assert.equal("full_page" in sentDiff.after, false, "full_page inside `after` is silently dropped by the API");
+
+// --- audit_accessibility ---------------------------------------------
+const audit = text(await client.callTool({
+  name: "audit_accessibility",
+  arguments: { url: "https://example.com" },
+}));
+assert.match(audit, /\[CRITICAL\] image-alt/, `impact or rule id missing:\n${audit}`);
+assert.match(audit, /\(4 elements\)/, `node count wrong:\n${audit}`);
+assert.match(audit, /img\.logo/, `the tool promises the elements responsible and named none:\n${audit}`);
+assert.match(audit, /#nav img/, `only the first selector was listed:\n${audit}`);
+assert.match(audit, /\.\.\. and 1 more/, `the selector list must say what it cut:\n${audit}`);
+
+// --- capture_screenshot ----------------------------------------------
+const tall = text(await client.callTool({
+  name: "capture_screenshot",
+  arguments: { url: "https://tall.example", full_page: true },
+}));
+assert.match(tall, /375x20694/, `an unreadable capture must say its size:\n${tall}`);
+assert.match(tall, /too small to read/, `no legibility warning on a 55:1 image:\n${tall}`);
+
+const normal = text(await client.callTool({
+  name: "capture_screenshot",
+  arguments: { url: "https://normal.example" },
+}));
+assert.doesNotMatch(normal, /too small to read/, `warned about an ordinary 16:9 capture:\n${normal}`);
+
+await client.close();
+stub.close();
+console.log("ok - 14 contract assertions against the API's documented response shapes");

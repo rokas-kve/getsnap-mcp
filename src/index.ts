@@ -15,7 +15,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 
-const VERSION = "1.15.0";
+const VERSION = "1.16.0";
 const API_KEY = process.env.GETSNAP_API_KEY;
 const BASE_URL = process.env.GETSNAP_BASE_URL ?? "https://api.getsnap.dev";
 
@@ -85,16 +85,89 @@ async function apiGet(path: string): Promise<Json> {
   return parsed;
 }
 
+type ImageBlock = { type: "image"; data: string; mimeType: string };
+type Size = { width: number; height: number };
+
+/**
+ * Width and height read straight out of the file header.
+ *
+ * The screenshot response carries no dimensions, so this is the only
+ * way the server can know what it is handing over. It matters because
+ * a client fits an image to the view: a 375x20694 full-page capture
+ * arrives on screen about 47px wide, which no model can read and none
+ * can tell has happened. Measuring the bytes lets the tool say so.
+ */
+function imageSize(buf: Buffer): Size | null {
+  // PNG - IHDR is always the first chunk, width at 16, height at 20.
+  if (buf.length > 24 && buf.readUInt32BE(0) === 0x89504e47) {
+    return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+  }
+  // JPEG - walk the segment chain to the first frame header.
+  if (buf.length > 4 && buf[0] === 0xff && buf[1] === 0xd8) {
+    let i = 2;
+    while (i + 9 < buf.length) {
+      if (buf[i] !== 0xff) { i++; continue; }
+      const marker = buf[i + 1];
+      // SOF0-SOF15 carry it, except C4 (Huffman), C8 (extension) and CC (arithmetic).
+      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+        return { height: buf.readUInt16BE(i + 5), width: buf.readUInt16BE(i + 7) };
+      }
+      i += 2 + buf.readUInt16BE(i + 2);
+    }
+    return null;
+  }
+  // WebP - lossy, lossless and extended each store it differently.
+  if (buf.length > 30 && buf.toString("ascii", 0, 4) === "RIFF" && buf.toString("ascii", 8, 12) === "WEBP") {
+    const chunk = buf.toString("ascii", 12, 16);
+    if (chunk === "VP8 ") return { width: buf.readUInt16LE(26) & 0x3fff, height: buf.readUInt16LE(28) & 0x3fff };
+    if (chunk === "VP8L") {
+      const bits = buf.readUInt32LE(21);
+      return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 };
+    }
+    if (chunk === "VP8X") return { width: buf.readUIntLE(24, 3) + 1, height: buf.readUIntLE(27, 3) + 1 };
+  }
+  return null;
+}
+
+/** Past these, a fitted image is too small to read. */
+const TALL_RATIO = 5;
+const TALL_PIXELS = 8000;
+
+/** Empty unless the image will arrive on screen illegibly thin. */
+function legibilityNote(size: Size | null): string {
+  if (!size) return "";
+  const { width, height } = size;
+  if (height < TALL_PIXELS && height < width * TALL_RATIO) return "";
+  const fitted = Math.max(1, Math.round((width * 900) / height));
+  return (
+    `\n\nHeads up: this image is ${width}x${height}. Fitted to a normal view it is ` +
+    `about ${fitted}px wide, which is usually too small to read. For a legible look, ` +
+    "re-run with full_page off to get the viewport alone, or fetch the URL above and " +
+    "read it in sections."
+  );
+}
+
 /** Fetch a rendered capture back so it can be handed to the model. */
 async function inlineImage(
   url: string,
   mimeType: string,
-): Promise<{ type: "image"; data: string; mimeType: string } | null> {
+): Promise<{ block: ImageBlock; size: Size | null } | null> {
   const res = await fetch(url);
   if (!res.ok) return null;
   const buf = Buffer.from(await res.arrayBuffer());
   if (buf.byteLength > MAX_INLINE_BYTES) return null;
-  return { type: "image", data: buf.toString("base64"), mimeType };
+  return {
+    block: { type: "image", data: buf.toString("base64"), mimeType },
+    size: imageSize(buf),
+  };
+}
+
+/** Selectors printed per violation before the list is cut short. */
+const MAX_TARGETS = 3;
+
+/** 149629 -> 149,629. Seven digits of pixel count are unreadable raw. */
+function group(n: number): string {
+  return n.toLocaleString("en-US");
 }
 
 const MIME: Record<string, string> = {
@@ -140,8 +213,8 @@ server.registerTool(
 
     if (!return_image) return { content: [{ type: "text" as const, text: note }] };
 
-    const img = await inlineImage(url, MIME[format] ?? "image/png");
-    if (!img) {
+    const got = await inlineImage(url, MIME[format] ?? "image/png");
+    if (!got) {
       return {
         content: [{
           type: "text" as const,
@@ -150,7 +223,7 @@ server.registerTool(
         }],
       };
     }
-    return { content: [img, { type: "text" as const, text: note }] };
+    return { content: [got.block, { type: "text" as const, text: note + legibilityNote(got.size) }] };
   },
 );
 
@@ -203,21 +276,36 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   async ({ before_url, after_url, full_page, threshold }) => {
+    // full_page is a SHARED option on /v1/diff, not a per-side one. The
+    // per-side schema takes wait_for_selector, extra_delay_ms and css and
+    // nothing else, and zod strips what it does not recognise - so sent
+    // per side it vanished without a word and every comparison was
+    // viewport-only, however the caller asked for it.
     const out = await api("/v1/diff", {
-      before: { url: before_url, full_page },
-      after: { url: after_url, full_page },
+      before: { url: before_url },
+      after: { url: after_url },
+      full_page,
       threshold,
     });
-    const pct = typeof out.similarity === "number" ? (out.similarity * 100).toFixed(2) : "?";
+    // similarity arrives as a percentage already, 0-100. Scaling it here
+    // as though it were a fraction reported 8664.00% for an 86.64% match.
+    const pct = typeof out.similarity === "number" ? out.similarity.toFixed(2) : "?";
+    // The field is changed_pixels. Reading diff_pixels, which the API has
+    // never sent, meant the ?? fallback printed "?" every single time.
+    const changed = typeof out.changed_pixels === "number" ? group(out.changed_pixels) : "?";
+    const of = typeof out.total_pixels === "number" ? ` of ${group(out.total_pixels)}` : "";
+    const at = typeof out.width === "number" && typeof out.height === "number"
+      ? `Compared at: ${out.width}x${out.height}\n` : "";
     const summary =
       `Similarity: ${pct}%\n` +
-      `Pixels changed: ${String(out.diff_pixels ?? "?")}\n` +
+      `Pixels changed: ${changed}${of}\n` +
+      at +
       `Before: ${String(out.before_url ?? "?")}\nAfter: ${String(out.after_url ?? "?")}\n` +
       `Overlay: ${String(out.diff_url ?? "?")}\n2 credits spent.`;
 
     const overlay = typeof out.diff_url === "string" ? await inlineImage(out.diff_url, "image/png") : null;
     return overlay
-      ? { content: [overlay, { type: "text" as const, text: summary }] }
+      ? { content: [overlay.block, { type: "text" as const, text: summary }] }
       : { content: [{ type: "text" as const, text: summary }] };
   },
 );
@@ -248,9 +336,20 @@ server.registerTool(
     }
     const shown = violations.slice(0, max_violations) as Array<Record<string, unknown>>;
     const lines = shown.map((v) => {
-      const nodes = Array.isArray(v.nodes) ? v.nodes.length : 0;
-      return `[${String(v.impact ?? "unknown").toUpperCase()}] ${String(v.id)}: ${String(v.help ?? "")}` +
-        ` (${nodes} element${nodes === 1 ? "" : "s"})`;
+      // The API sends nodes[].target - CSS selectors for the elements that
+      // failed. Printing only the count made the caller guess which ones,
+      // while the tool description promised "the elements responsible".
+      const nodes = Array.isArray(v.nodes) ? (v.nodes as Array<Record<string, unknown>>) : [];
+      const targets = nodes
+        .map((n) => (Array.isArray(n.target) ? n.target.join(" ") : ""))
+        .filter((s) => s.length > 0);
+      const head =
+        `[${String(v.impact ?? "unknown").toUpperCase()}] ${String(v.id)}: ${String(v.help ?? "")}` +
+        ` (${nodes.length} element${nodes.length === 1 ? "" : "s"})`;
+      if (targets.length === 0) return head;
+      const listed = targets.slice(0, MAX_TARGETS).map((s) => `    ${s}`);
+      const rest = targets.length - listed.length;
+      return [head, ...listed, ...(rest > 0 ? [`    ... and ${rest} more`] : [])].join("\n");
     });
     const omitted = violations.length - shown.length;
     return {

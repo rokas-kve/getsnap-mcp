@@ -116,6 +116,13 @@ happened and is still on the CDN, so the tool returns the link and says
 why. A `full_page` capture of a long page will usually hit this — pass
 `format: "jpeg"` or `full_page: false` to get it inline instead.
 
+**A very tall capture says so.** A full-page shot of a long page can be
+20,000 px tall and 375 px wide; a client fits that to the view and the
+model receives something about 47 px across, with no way to tell that it
+has. From 1.16.0 the tool measures the image and warns when the shape
+makes it unreadable, naming the dimensions, so the next call can ask for
+the viewport instead of guessing.
+
 **Every capture spends a credit**, so each tool description states its
 cost. An agent deciding whether to call something should be able to see
 what it will cost before it does.
