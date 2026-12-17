@@ -63,19 +63,34 @@ jobs:
       # The registry refuses a version it cannot see on npm, and npm
       # takes 30-60s to expose a freshly published one. Without this the
       # registry step loses a race it did not know it was in.
+      #
+      # Both halves are checked, because they propagate separately. On
+      # 1.16.0 the metadata endpoint answered while the CDN still 404ed
+      # the tarball, so this step passed, the registry publish passed,
+      # and the first client to run `npx -y getsnap-mcp` got
+      #
+      #   npm error 404 Not Found - GET .../getsnap-mcp-1.16.0.tgz
+      #
+      # A version is not usable until the file behind it is served, so
+      # that is what "exposed" has to mean here.
       - name: Wait for npm to expose the version
         if: inputs.registry
         run: |
           set -euo pipefail
+          TARBALL="https://registry.npmjs.org/getsnap-mcp/-/getsnap-mcp-${VERSION}.tgz"
           for i in $(seq 1 20); do
-            if curl -sf "https://registry.npmjs.org/getsnap-mcp/${VERSION}" >/dev/null 2>&1; then
-              echo "npm has ${VERSION} (after ${i} checks)"
+            META=no; FILE=no
+            curl -sf "https://registry.npmjs.org/getsnap-mcp/${VERSION}" >/dev/null 2>&1 && META=yes
+            curl -sfI "$TARBALL" >/dev/null 2>&1 && FILE=yes
+            if [ "$META" = yes ] && [ "$FILE" = yes ]; then
+              echo "npm has ${VERSION}, metadata and tarball both (after ${i} checks)"
               exit 0
             fi
-            echo "  not visible yet (${i}/20)"
+            echo "  not ready yet (${i}/20): metadata=$META tarball=$FILE"
             sleep 15
           done
-          echo "!! npm did not expose ${VERSION} within 5 minutes"
+          echo "!! npm did not fully expose ${VERSION} within 5 minutes"
+          echo "   metadata=$META tarball=$FILE"
           exit 1
 
       - name: Publish metadata to the MCP Registry

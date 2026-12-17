@@ -83,7 +83,12 @@ function reply(path, sent) {
       changed_pixels: 149629,
       total_pixels: 921600,
       width: 1280,
-      height: 720,
+      height: 1259,
+      size_changed: true,
+      before_width: 1280,
+      before_height: 1259,
+      after_width: 1280,
+      after_height: 1250,
       before_cached: false,
       after_cached: false,
       request_id: "req_contract",
@@ -102,12 +107,8 @@ function reply(path, sent) {
         id: "image-alt",
         impact: "critical",
         help: "Images must have alternative text",
-        nodes: [
-          { target: ["img.logo"] },
-          { target: ["#nav img"] },
-          { target: ["td img.story"] },
-          { target: [".sidebar img"] },
-        ],
+        // Twelve, so the cut-short path is still exercised at MAX_TARGETS=10.
+        nodes: Array.from({ length: 12 }, (_, i) => ({ target: [`img.n${i}`] })),
       }],
       incomplete: [],
       passes_count: 1,
@@ -144,7 +145,8 @@ const diff = text(await client.callTool({
 assert.match(diff, /Similarity: 86\.64%/, `similarity scaled wrongly:\n${diff}`);
 assert.doesNotMatch(diff, /8664/, `similarity multiplied twice:\n${diff}`);
 assert.match(diff, /Pixels changed: 149,629 of 921,600/, `changed_pixels not read:\n${diff}`);
-assert.match(diff, /Compared at: 1280x720/, `dimensions not reported:\n${diff}`);
+assert.match(diff, /Compared at: 1280x1259/, `dimensions not reported:\n${diff}`);
+assert.match(diff, /Sizes differed: before 1280x1259, after 1280x1250/, `size_changed not surfaced:\n${diff}`);
 
 const sentDiff = seen["/v1/diff"];
 assert.equal(sentDiff.full_page, true, "full_page must be sent as a shared top-level option");
@@ -157,10 +159,10 @@ const audit = text(await client.callTool({
   arguments: { url: "https://example.com" },
 }));
 assert.match(audit, /\[CRITICAL\] image-alt/, `impact or rule id missing:\n${audit}`);
-assert.match(audit, /\(4 elements\)/, `node count wrong:\n${audit}`);
-assert.match(audit, /img\.logo/, `the tool promises the elements responsible and named none:\n${audit}`);
-assert.match(audit, /#nav img/, `only the first selector was listed:\n${audit}`);
-assert.match(audit, /\.\.\. and 1 more/, `the selector list must say what it cut:\n${audit}`);
+assert.match(audit, /\(12 elements\)/, `node count wrong:\n${audit}`);
+assert.match(audit, /img\.n0/, `the tool promises the elements responsible and named none:\n${audit}`);
+assert.match(audit, /img\.n9/, `fewer than MAX_TARGETS selectors listed:\n${audit}`);
+assert.match(audit, /\.\.\. and 2 more/, `the selector list must say what it cut:\n${audit}`);
 
 // --- capture_screenshot ----------------------------------------------
 const tall = text(await client.callTool({
@@ -178,4 +180,4 @@ assert.doesNotMatch(normal, /too small to read/, `warned about an ordinary 16:9 
 
 await client.close();
 stub.close();
-console.log("ok - 14 contract assertions against the API's documented response shapes");
+console.log("ok - 16 contract assertions against the API's documented response shapes");

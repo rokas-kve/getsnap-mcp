@@ -15,7 +15,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 
-const VERSION = "1.16.0";
+const VERSION = "1.16.1";
 const API_KEY = process.env.GETSNAP_API_KEY;
 const BASE_URL = process.env.GETSNAP_BASE_URL ?? "https://api.getsnap.dev";
 
@@ -162,8 +162,15 @@ async function inlineImage(
   };
 }
 
-/** Selectors printed per violation before the list is cut short. */
-const MAX_TARGETS = 3;
+/**
+ * Selectors printed per violation before the list is cut short.
+ *
+ * Was 3, which on a 33-element image-alt violation named three border
+ * GIFs and summarised the other thirty - leaving the caller to guess
+ * at exactly the elements it had asked for. Selectors are short; ten
+ * costs little context and usually covers the whole violation.
+ */
+const MAX_TARGETS = 10;
 
 /** 149629 -> 149,629. Seven digits of pixel count are unreadable raw. */
 function group(n: number): string {
@@ -296,10 +303,18 @@ server.registerTool(
     const of = typeof out.total_pixels === "number" ? ` of ${group(out.total_pixels)}` : "";
     const at = typeof out.width === "number" && typeof out.height === "number"
       ? `Compared at: ${out.width}x${out.height}\n` : "";
+    // Different-sized captures are compared rather than refused, so say
+    // when that happened: a height change is itself the finding, and the
+    // region only one side has is counted as changed.
+    const sizes = out.size_changed === true
+      ? `Sizes differed: before ${out.before_width}x${out.before_height}, ` +
+        `after ${out.after_width}x${out.after_height} - the region only one side ` +
+        "has counts as changed\n"
+      : "";
     const summary =
       `Similarity: ${pct}%\n` +
       `Pixels changed: ${changed}${of}\n` +
-      at +
+      at + sizes +
       `Before: ${String(out.before_url ?? "?")}\nAfter: ${String(out.after_url ?? "?")}\n` +
       `Overlay: ${String(out.diff_url ?? "?")}\n2 credits spent.`;
 
