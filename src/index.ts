@@ -15,7 +15,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 
-const VERSION = "1.18.0";
+const VERSION = "1.19.0";
 const API_KEY = process.env.GETSNAP_API_KEY;
 const BASE_URL = process.env.GETSNAP_BASE_URL ?? "https://api.getsnap.dev";
 
@@ -191,6 +191,25 @@ function integrityNote(integrity: unknown): string {
   return parts.join("");
 }
 
+/**
+ * What a stitched capture turned out to be.
+ *
+ * A model that asked for segments and got a short image has no way to
+ * tell whether the page was short or the capture stopped early, so
+ * `truncated` is the part that has to be said out loud.
+ */
+function segmentsNote(segments: unknown): string {
+  if (!segments || typeof segments !== "object") return "";
+  const s = segments as Record<string, unknown>;
+  const base = `\n\nStitched from ${String(s.count)} strips, ${String(s.height)}px tall.`;
+  return s.truncated === true
+    ? base +
+      " WARNING: the page is longer than this. The segment limit was reached, so the bottom of " +
+      "the page is missing from the image - it is not that the page ends here. Raise max_segments " +
+      "on the API, or capture the part you need with capture_regions."
+    : base;
+}
+
 /** Fetch a rendered capture back so it can be handed to the model. */
 async function inlineImage(
   url: string,
@@ -252,6 +271,14 @@ server.registerTool(
       format: z.enum(["png", "jpeg", "webp"]).default("png")
         .describe("jpeg is markedly smaller and usually enough to read a layout"),
       full_page: z.boolean().default(false).describe("Capture the whole scrollable page, not just the viewport"),
+      full_page_mode: z.enum(["viewport", "segments"]).optional()
+        .describe(
+          "How a full_page capture is taken. \"viewport\" (the default) is the browser's own " +
+          "full-page shot and cannot exceed 16,384 pixels tall - a longer page comes back cut off " +
+          "at that height. \"segments\" scrolls the page and stitches it, so a 20,000-pixel page " +
+          "arrives whole, with fixed headers shown once instead of repeated down the image. Use " +
+          "segments for long pages; it costs the same and takes longer.",
+        ),
       lazy_load: z.boolean().optional()
         .describe("Scroll the page before capturing so lazy-loaded images and animations render. On by default for full_page, where skipping it leaves large parts of a long page blank."),
       device: z.enum(["desktop", "mobile", "tablet"]).default("desktop"),
@@ -264,7 +291,7 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   async (args) => {
-    const { return_image, format, lazy_load, ...rest } = args;
+    const { return_image, format, lazy_load, full_page_mode, ...rest } = args;
     // A full-page capture that never scrolls gets whatever happened to
     // be in the viewport's reach. On stripe.com that was about three
     // quarters of the page - the rest, footer included, came back
@@ -282,6 +309,10 @@ server.registerTool(
       remove_popups: true,
       block_ads: true,
       ...(scroll ? { lazy_load: true } : {}),
+      // Only when asked for. "viewport" is the API's default, and
+      // sending it explicitly would split the capture cache between
+      // requests that mean the same thing.
+      ...(full_page_mode === "segments" ? { full_page_mode: "segments" } : {}),
     });
     const url = String(out.url);
     const cached = out.cached === true;
@@ -296,14 +327,14 @@ server.registerTool(
           type: "text" as const,
           text: `${note}\n\nThe image was too large to inline (over ${Math.round(MAX_INLINE_BYTES / 1e6)}MB). ` +
             "It is at the URL above. Re-run with format \"jpeg\", a smaller viewport, or full_page off to get it inline." +
-            integrityNote(out.integrity),
+            segmentsNote(out.segments) + integrityNote(out.integrity),
         }],
       };
     }
     return {
       content: [
         got.block,
-        { type: "text" as const, text: note + legibilityNote(got.size) + integrityNote(out.integrity) },
+        { type: "text" as const, text: note + segmentsNote(out.segments) + legibilityNote(got.size) + integrityNote(out.integrity) },
       ],
     };
   },

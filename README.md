@@ -127,6 +127,15 @@ model cannot tell a blank PNG from a real one and will describe it at length. It
 also says when the page had text, which is what separates "the capture failed"
 from "the page is empty".
 
+**A page taller than the browser can paint.** A `full_page` capture cannot
+exceed 16,384 pixels, because that is the tallest surface a browser can
+composite; a longer page comes back cut off there. Pass
+`full_page_mode: "segments"` and the page is scrolled and stitched instead,
+with no ceiling and fixed headers shown once rather than in every strip. Same
+credit, more time. If the segment limit is reached the tool says the page is
+longer than the image, because a model cannot tell a short page from a cut-off
+one.
+
 **A very tall capture says so.** A full-page shot of a long page can be
 20,000 px tall and 375 px wide; a client fits that to the view and the
 model receives something about 47 px across, with no way to tell that it

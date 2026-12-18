@@ -135,6 +135,13 @@ function reply(path, sent) {
   } else {
     res.integrity = { blank: false };
   }
+  if (sent.full_page_mode === "segments") {
+    // A stitched capture of the tall page, and a truncated one when
+    // the caller asked for the deliberately-too-long URL.
+    res.segments = String(sent.url).includes("endless")
+      ? { count: 20, height: 80000, truncated: true }
+      : { count: 6, height: 20850, truncated: false };
+  }
   if (Array.isArray(sent.crops)) {
     res.crops = sent.crops.map((c, i) =>
       c.selector === "#nope"
@@ -257,6 +264,31 @@ const fineShot = text(await client.callTool({
 assert.doesNotMatch(fineShot, /WARNING/, `an ordinary capture must not be annotated:\n${fineShot}`);
 assert.doesNotMatch(fineShot, /Note: the bottom/, `an ordinary capture has no tail:\n${fineShot}`);
 
+// --- full_page_mode -----------------------------------------------
+// The API gained segmented capture in 1.28.0 and this tool could not
+// reach it, which a caller found by trying: "the getSnap MCP tool has
+// no full_page_mode option".
+const segShot = text(await client.callTool({
+  name: "capture_screenshot",
+  arguments: { url: "https://tall.example", full_page: true, full_page_mode: "segments" },
+}));
+assert.equal(seen["/v1/screenshot"].full_page_mode, "segments", "the mode must reach the API");
+assert.match(segShot, /Stitched from 6 strips, 20850px tall/, `say what was stitched:\n${segShot}`);
+
+const cutShot = text(await client.callTool({
+  name: "capture_screenshot",
+  arguments: { url: "https://endless.example", full_page: true, full_page_mode: "segments" },
+}));
+assert.match(cutShot, /WARNING: the page is longer than this/, `a truncated stitch must say so:\n${cutShot}`);
+assert.match(cutShot, /not that the page ends here/, `the model cannot tell short from cut off:\n${cutShot}`);
+
+const plainShot = text(await client.callTool({
+  name: "capture_screenshot",
+  arguments: { url: "https://normal.example", full_page: true },
+}));
+assert.equal("full_page_mode" in seen["/v1/screenshot"], false, "viewport is the API default and must not split the cache");
+assert.doesNotMatch(plainShot, /Stitched from/, `an unstitched capture must not claim to be stitched:\n${plainShot}`);
+
 // --- capture_regions --------------------------------------------------
 const regions = await client.callTool({
   name: "capture_regions",
@@ -280,4 +312,4 @@ assert.equal(seen["/v1/screenshot"].crops[0].name, "hero", "order must be preser
 
 await client.close();
 stub.close();
-console.log("ok - 39 contract assertions against the API's documented response shapes");
+console.log("ok - 45 contract assertions against the API's documented response shapes");
