@@ -15,7 +15,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 
-const VERSION = "1.19.0";
+const VERSION = "1.20.0";
 const API_KEY = process.env.GETSNAP_API_KEY;
 const BASE_URL = process.env.GETSNAP_BASE_URL ?? "https://api.getsnap.dev";
 
@@ -363,6 +363,68 @@ server.registerTool(
       content: [{
         type: "text" as const,
         text: `PDF: ${out.url}\n${out.cached === true ? "Served from cache - no credit spent." : "1 credit spent."}`,
+      }],
+    };
+  },
+);
+
+// ---------------------------------------------------------------------
+// capture_video
+//
+// The only tool here whose cost is not flat. Every other one is 1 or 2
+// credits whatever you pass it; this one is a credit per second, so a
+// 30-second clip costs 30 - a third of the free tier in a single call.
+// An agent cannot see a price list, so the number has to be in the
+// description, in the parameter, and in the answer.
+// ---------------------------------------------------------------------
+server.registerTool(
+  "capture_video",
+  {
+    title: "Record a page as a scrolling video",
+    description:
+      "Record a URL as a smoothly scrolling video and return a link to it. " +
+      "COST: 1 credit PER SECOND, minimum 1 - the default 5-second clip costs 5 credits, " +
+      "and the 30-second maximum costs 30. Every other tool here costs 1 or 2 whatever you pass it; " +
+      "this one does not. Ask for the shortest duration that answers the question. " +
+      "The video cannot be shown to you inline - use capture_screenshot if you need to see the page yourself, " +
+      "and this only when motion is the point: a scroll-through for a human to watch, an animation, a sticky header.",
+    inputSchema: {
+      url: z.string().url().describe("The page to record"),
+      duration_ms: z.number().int().min(2000).max(30000).default(5000)
+        .describe("2000-30000. Costs 1 credit per second, rounded up: 5000 here means 5 credits."),
+      fps: z.number().int().min(10).max(30).default(15)
+        .describe("10-30. Does not affect the price - only duration does."),
+      format: z.enum(["mp4", "gif"]).default("mp4")
+        .describe("mp4 is h264. gif is larger but plays anywhere."),
+      device: z.enum(["desktop", "mobile", "tablet"]).optional(),
+      viewport_width: z.number().int().min(320).max(3840).optional(),
+      viewport_height: z.number().int().min(200).max(2160).optional(),
+      dark_mode: z.boolean().optional(),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async (args) => {
+    const out = await api("/v1/video", { ...args, remove_popups: true, block_ads: true });
+
+    const charged = typeof out.credits_charged === "number" ? out.credits_charged : null;
+    const seconds = typeof out.duration_ms === "number" ? Math.round(out.duration_ms / 1000) : null;
+    const frames = typeof out.frame_count === "number" ? out.frame_count : null;
+    const mb = typeof out.bytes === "number" ? (out.bytes / 1024 / 1024).toFixed(1) : null;
+
+    const lines = [`Video: ${String(out.url)}`];
+    if (seconds !== null && frames !== null) {
+      lines.push(`${seconds}s at ${String(out.fps)}fps, ${frames} frames${mb ? `, ${mb} MB` : ""}.`);
+    }
+    lines.push(charged !== null ? `${charged} credit${charged === 1 ? "" : "s"} spent.` : "");
+
+    // A video of a page that rendered nothing is a hundred flat frames
+    // that encode perfectly. The API has reported this since 1.29.0 and
+    // it reaches the model in words, because a link to an mp4 tells it
+    // nothing and it would otherwise report success.
+    return {
+      content: [{
+        type: "text" as const,
+        text: lines.filter(Boolean).join("\n") + integrityNote(out.integrity),
       }],
     };
   },

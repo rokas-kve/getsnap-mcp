@@ -96,6 +96,26 @@ function reply(path, sent) {
       credits_charged: 2,
     };
   }
+  if (path === "/v1/video") {
+    // Shape: videoResponseSchema in src/routes/video.ts. integrity was
+    // added there in 1.29.0 and is built by the same buildIntegrity the
+    // screenshot route uses, so the shapes cannot drift apart.
+    const ms = sent.duration_ms ?? 5000;
+    return {
+      url: `${base}/vid/out.mp4`,
+      request_id: "vid_contract",
+      format: sent.format ?? "mp4",
+      duration_ms: ms,
+      frame_count: Math.round((ms / 1000) * (sent.fps ?? 15)),
+      fps: sent.fps ?? 15,
+      bytes: 2_411_724,
+      credits_charged: Math.max(1, Math.ceil(ms / 1000)),
+      response_time_ms: 1,
+      integrity: sent.url.includes("blank")
+        ? { blank: true, blank_stdev: 0, page_text_len: 1840 }
+        : { blank: false },
+    };
+  }
   if (path === "/v1/audit") {
     // Shape: auditResponseSchema in src/routes/audit.ts, nodes[].target
     // from AxeNode in src/workers/audit.ts.
@@ -310,6 +330,47 @@ assert.match(rtext, /1 credit spent for the whole request/, `the whole point is 
 assert.equal(seen["/v1/screenshot"].crops.length, 3, "all three regions must reach the API");
 assert.equal(seen["/v1/screenshot"].crops[0].name, "hero", "order must be preserved");
 
+// --- capture_video ----------------------------------------------------
+// The only tool whose cost scales with its arguments. An agent cannot
+// see a price list, so the number has to survive into the answer.
+const vid = await client.callTool({
+  name: "capture_video",
+  arguments: { url: "https://example.com", duration_ms: 8000 },
+});
+const vtext = text(vid);
+
+assert.equal(seen["/v1/video"].duration_ms, 8000, "duration must reach the API unchanged");
+assert.match(vtext, /8s at 15fps, 120 frames/, `the answer must state what was recorded:\n${vtext}`);
+assert.match(vtext, /8 credits spent/, `8 seconds is 8 credits and the model must be told:\n${vtext}`);
+assert.equal(
+  vid.content.filter((c) => c.type === "image").length, 0,
+  "a video cannot be returned inline - it must be a link, not an image block",
+);
+
+// The cost warning belongs in the tool description, where a model reads
+// it BEFORE choosing a duration. Stating it only in the reply is too
+// late: the credits are already spent.
+const tools = await client.listTools();
+const videoTool = tools.tools.find((x) => x.name === "capture_video");
+assert.ok(videoTool, "capture_video must be registered");
+assert.match(
+  videoTool.description,
+  /PER SECOND/,
+  `the per-second cost must be in the description, not just the response:\n${videoTool.description}`,
+);
+
+// A video of a page that rendered nothing encodes perfectly and comes
+// back as a working capture. Without this the model gets a link and
+// reports success.
+const blankVid = await client.callTool({
+  name: "capture_video",
+  arguments: { url: "https://blank.example", duration_ms: 3000 },
+});
+const btext = text(blankVid);
+assert.match(btext, /WARNING/, `a blank recording must warn:\n${btext}`);
+assert.match(btext, /1840 characters/, `it must say the page had text, which makes it a failed capture:\n${btext}`);
+assert.match(btext, /do not describe/i, `the model must be told not to describe it:\n${btext}`);
+
 await client.close();
 stub.close();
-console.log("ok - 45 contract assertions against the API's documented response shapes");
+console.log("ok - 54 contract assertions against the API's documented response shapes");

@@ -26,6 +26,10 @@ what's broken" works in a single turn.
   overlay, inline
 - **`audit_accessibility`** — axe-core in a real browser: WCAG 2.0/2.1/2.2
   A/AA/AAA, Section 508 and best-practice violations by severity
+- **`capture_video`** — record a page scrolling, returned as a link. The only
+  tool here whose price is not flat: **1 credit per second**, so the default
+  5-second clip costs 5 and the 30-second maximum costs 30. Use it when motion
+  is the point; use `capture_screenshot` when it is not.
 - **`check_usage`** — credits used and remaining, costs nothing
 - Cookie banner removal and ad blocking are on by default for the capture
   tools. The accessibility audit deliberately does neither — stripping
@@ -108,6 +112,7 @@ other stdio client.
 | `capture_regions` | 1 | One image per named region, inline |
 | `compare_pages` | 2 | Similarity score + the diff overlay, inline |
 | `audit_accessibility` | 1 | WCAG violations by severity |
+| `capture_video` | **1 per second** | A link — the default 5s clip costs 5 |
 | `check_usage` | 0 | Credits used and remaining |
 
 Cookie banners and ad overlays are removed by default on captures.
