@@ -16,7 +16,7 @@ import assert from "node:assert/strict";
 
 const EXPECTED = [
   "capture_screenshot", "capture_pdf", "compare_pages",
-  "audit_accessibility", "check_usage",
+  "audit_accessibility", "capture_regions", "check_usage",
 ];
 
 const transport = new StdioClientTransport({

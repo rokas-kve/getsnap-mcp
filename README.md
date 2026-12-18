@@ -19,6 +19,9 @@ what's broken" works in a single turn.
   model can look at it
 - **`capture_pdf`** — any URL to a PDF, returned as a link, since a PDF
   cannot be shown to a model inline
+- **`capture_regions`** — several named parts of one page, each returned as its
+  own image. One credit for the request, not one per region, because it is a
+  single page load.
 - **`compare_pages`** — visual diff of two URLs: similarity score plus the
   overlay, inline
 - **`audit_accessibility`** — axe-core in a real browser: WCAG 2.0/2.1/2.2
@@ -102,6 +105,7 @@ other stdio client.
 |---|---|---|
 | `capture_screenshot` | 1 | The image, inline |
 | `capture_pdf` | 1 | A link — a PDF can't be shown to a model |
+| `capture_regions` | 1 | One image per named region, inline |
 | `compare_pages` | 2 | Similarity score + the diff overlay, inline |
 | `audit_accessibility` | 1 | WCAG violations by severity |
 | `check_usage` | 0 | Credits used and remaining |

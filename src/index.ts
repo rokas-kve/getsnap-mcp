@@ -15,7 +15,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 
-const VERSION = "1.16.3";
+const VERSION = "1.17.0";
 const API_KEY = process.env.GETSNAP_API_KEY;
 const BASE_URL = process.env.GETSNAP_BASE_URL ?? "https://api.getsnap.dev";
 
@@ -404,6 +404,77 @@ server.registerTool(
           "\n\n1 credit spent.",
       }],
     };
+  },
+);
+
+// ---------------------------------------------------------------------
+// capture_regions
+// ---------------------------------------------------------------------
+server.registerTool(
+  "capture_regions",
+  {
+    title: "Capture several named parts of one page",
+    description:
+      "Capture several named regions of a single page - a header, a pricing table, a chart - and " +
+      "return each one as its own image you can look at. Costs 1 credit for the whole request, not " +
+      "one per region, because it is a single page load. Use this instead of calling " +
+      "capture_screenshot several times for parts of the same page.",
+    inputSchema: {
+      url: z.string().url().describe("The page to capture"),
+      regions: z.array(z.object({
+        name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/)
+          .describe("A short label you will recognise the image by: letters, digits, hyphen, underscore"),
+        selector: z.string().min(1).max(500).describe("CSS selector for the element to capture"),
+      })).min(1).max(20),
+      full_page: z.boolean().default(false)
+        .describe("Load the whole page before cropping. Needed when a region sits below the fold on a lazy-loading page."),
+      viewport_width: z.number().int().min(320).max(3840).optional(),
+      viewport_height: z.number().int().min(200).max(2160).optional(),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ url, regions, full_page, viewport_width, viewport_height }) => {
+    const out = await api("/v1/screenshot", {
+      url,
+      crops: regions,
+      full_page,
+      ...(viewport_width ? { viewport_width } : {}),
+      ...(viewport_height ? { viewport_height } : {}),
+      format: "png",
+      remove_popups: true,
+      block_ads: true,
+      ...(full_page ? { lazy_load: true } : {}),
+    });
+
+    const crops = Array.isArray(out.crops) ? (out.crops as Array<Record<string, unknown>>) : [];
+    const content: Array<ImageBlock | { type: "text"; text: string }> = [];
+    const missing: string[] = [];
+
+    for (const c of crops) {
+      const name = String(c.name);
+      if (c.found !== true || typeof c.url !== "string") {
+        missing.push(`${name} (${String(c.selector)})`);
+        continue;
+      }
+      // Each region is labelled before its image, because an agent
+      // receiving five pictures in a row has no other way to tell which
+      // is which - the order is the only clue and it is a weak one.
+      content.push({ type: "text" as const, text: `${name} - ${String(c.width)}x${String(c.height)}` });
+      const got = await inlineImage(c.url, "image/png");
+      if (got) content.push(got.block);
+      else content.push({ type: "text" as const, text: `  too large to inline; it is at ${String(c.url)}` });
+    }
+
+    const summary =
+      `${crops.length - missing.length} of ${crops.length} region${crops.length === 1 ? "" : "s"} captured from ${url}.` +
+      (missing.length > 0
+        ? `\nNot found, so nothing was captured for ${missing.length === 1 ? "it" : "them"}: ${missing.join(", ")}. ` +
+          "Check the selector against the page; the others are above."
+        : "") +
+      `\n${out.cached === true ? "Served from cache - no credit spent." : "1 credit spent for the whole request."}`;
+
+    content.push({ type: "text" as const, text: summary });
+    return { content };
   },
 );
 

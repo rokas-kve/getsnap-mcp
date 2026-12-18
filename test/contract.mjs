@@ -122,7 +122,18 @@ function reply(path, sent) {
   }
   // /v1/screenshot - screenshotResponseSchema. Tall when full_page is on,
   // which is how the real 375x20694 capture arrived.
-  return { url: `${base}/img/${sent.full_page ? "375x20694" : "1280x720"}.png`, cached: false, request_id: "req_contract" };
+  // Crops echo back in the order asked for, with one deliberately
+  // missing: that is a result the caller has to be told about, not an
+  // error.
+  const res = { url: `${base}/img/${sent.full_page ? "375x20694" : "1280x720"}.png`, cached: false, request_id: "req_contract" };
+  if (Array.isArray(sent.crops)) {
+    res.crops = sent.crops.map((c, i) =>
+      c.selector === "#nope"
+        ? { name: c.name, selector: c.selector, found: false }
+        : { name: c.name, selector: c.selector, found: true,
+            url: `${base}/img/${300 + i}x${200 + i}.png`, width: 300 + i, height: 200 + i });
+  }
+  return res;
 }
 
 await new Promise((r) => stub.listen(0, "127.0.0.1", r));
@@ -210,6 +221,27 @@ const asked = text(await client.callTool({
 assert.ok(asked.length > 0);
 assert.equal(seen["/v1/screenshot"].lazy_load, true, "an explicit lazy_load must be honoured without full_page");
 
+// --- capture_regions --------------------------------------------------
+const regions = await client.callTool({
+  name: "capture_regions",
+  arguments: { url: "https://example.com", regions: [
+    { name: "hero", selector: "#hero" },
+    { name: "pricing", selector: ".pricing" },
+    { name: "ghost", selector: "#nope" },
+  ] },
+});
+const rtext = text(regions);
+const images = regions.content.filter((c) => c.type === "image").length;
+
+assert.equal(images, 2, `two regions were found, so two images: got ${images}`);
+assert.match(rtext, /hero - 300x200/, `each image must be labelled with its name and size:\n${rtext}`);
+assert.match(rtext, /pricing - 301x201/, `the second region's label is wrong:\n${rtext}`);
+assert.match(rtext, /2 of 3 regions captured/, `the count must say how many of how many:\n${rtext}`);
+assert.match(rtext, /ghost \(#nope\)/, `a region that was not found must be named, not dropped:\n${rtext}`);
+assert.match(rtext, /1 credit spent for the whole request/, `the whole point is one credit, not one each:\n${rtext}`);
+assert.equal(seen["/v1/screenshot"].crops.length, 3, "all three regions must reach the API");
+assert.equal(seen["/v1/screenshot"].crops[0].name, "hero", "order must be preserved");
+
 await client.close();
 stub.close();
-console.log("ok - 24 contract assertions against the API's documented response shapes");
+console.log("ok - 32 contract assertions against the API's documented response shapes");
