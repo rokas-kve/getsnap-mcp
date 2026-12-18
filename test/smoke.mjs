@@ -14,9 +14,12 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import assert from "node:assert/strict";
 
+// The published tool surface, pinned. A tool appearing or disappearing
+// is a breaking change for every agent configured against this server,
+// so it should take an edit here rather than happening quietly.
 const EXPECTED = [
   "capture_screenshot", "capture_pdf", "compare_pages",
-  "audit_accessibility", "capture_regions", "check_usage",
+  "audit_accessibility", "capture_regions", "capture_video", "check_usage",
 ];
 
 const transport = new StdioClientTransport({
