@@ -15,7 +15,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 
-const VERSION = "1.16.2";
+const VERSION = "1.16.3";
 const API_KEY = process.env.GETSNAP_API_KEY;
 const BASE_URL = process.env.GETSNAP_BASE_URL ?? "https://api.getsnap.dev";
 
@@ -163,12 +163,18 @@ async function inlineImage(
 }
 
 /**
- * Selectors printed per violation before the list is cut short.
+ * Default selectors printed per violation before the list is cut short.
  *
  * Was 3, which on a 33-element image-alt violation named three border
  * GIFs and summarised the other thirty - leaving the caller to guess
- * at exactly the elements it had asked for. Selectors are short; ten
- * costs little context and usually covers the whole violation.
+ * at exactly the elements it had asked for. Ten covers most violations
+ * and costs little context, because selectors are short.
+ *
+ * Ten was still not all of them on that page, and the caller said so:
+ * "the report only lists 10 of the 33". A default cannot be right for
+ * both the agent skimming a page and the one fixing every instance, so
+ * max_targets makes it the caller's decision and this the starting
+ * point.
  */
 const MAX_TARGETS = 10;
 
@@ -359,10 +365,12 @@ server.registerTool(
       url: z.string().url(),
       max_violations: z.number().int().min(1).max(100).default(20)
         .describe("Cap on violations returned, so a bad page does not flood the context"),
+      max_targets: z.number().int().min(1).max(100).default(MAX_TARGETS)
+        .describe("Selectors listed per violation. The default keeps a bad page readable; raise it when you need every failing element rather than a sample."),
     },
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
-  async ({ url, max_violations }) => {
+  async ({ url, max_violations, max_targets }) => {
     const out = await api("/v1/audit", { url });
     const violations = Array.isArray(out.violations) ? out.violations : [];
     if (violations.length === 0) {
@@ -381,7 +389,7 @@ server.registerTool(
         `[${String(v.impact ?? "unknown").toUpperCase()}] ${String(v.id)}: ${String(v.help ?? "")}` +
         ` (${nodes.length} element${nodes.length === 1 ? "" : "s"})`;
       if (targets.length === 0) return head;
-      const listed = targets.slice(0, MAX_TARGETS).map((s) => `    ${s}`);
+      const listed = targets.slice(0, max_targets).map((s) => `    ${s}`);
       const rest = targets.length - listed.length;
       return [head, ...listed, ...(rest > 0 ? [`    ... and ${rest} more`] : [])].join("\n");
     });

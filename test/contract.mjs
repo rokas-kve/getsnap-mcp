@@ -164,6 +164,24 @@ assert.match(audit, /img\.n0/, `the tool promises the elements responsible and n
 assert.match(audit, /img\.n9/, `fewer than MAX_TARGETS selectors listed:\n${audit}`);
 assert.match(audit, /\.\.\. and 2 more/, `the selector list must say what it cut:\n${audit}`);
 
+// max_targets is the caller's, because no default suits both the agent
+// skimming a page and the one fixing every instance. Ten named 10 of 33
+// on the W3C demo and the caller said so.
+const few = text(await client.callTool({
+  name: "audit_accessibility",
+  arguments: { url: "https://example.com", max_targets: 2 },
+}));
+assert.match(few, /img\.n1/, `max_targets 2 must still list two:\n${few}`);
+assert.doesNotMatch(few, /img\.n2/, `max_targets 2 listed a third:\n${few}`);
+assert.match(few, /\.\.\. and 10 more/, `the cut must be counted against max_targets:\n${few}`);
+
+const all = text(await client.callTool({
+  name: "audit_accessibility",
+  arguments: { url: "https://example.com", max_targets: 100 },
+}));
+assert.match(all, /img\.n11/, `max_targets 100 must list every one of the 12:\n${all}`);
+assert.doesNotMatch(all, /more/, `nothing was cut, so nothing should be reported as cut:\n${all}`);
+
 // --- capture_screenshot ----------------------------------------------
 const tall = text(await client.callTool({
   name: "capture_screenshot",
@@ -194,4 +212,4 @@ assert.equal(seen["/v1/screenshot"].lazy_load, true, "an explicit lazy_load must
 
 await client.close();
 stub.close();
-console.log("ok - 19 contract assertions against the API's documented response shapes");
+console.log("ok - 24 contract assertions against the API's documented response shapes");

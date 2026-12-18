@@ -1,6 +1,6 @@
 {
   "name": "getsnap-mcp",
-  "version": "1.16.2",
+  "version": "1.16.3",
   "mcpName": "dev.getsnap/getsnap",
   "description": "Official MCP server for getSnap.dev \u2014 let Claude and other agents capture screenshots, PDFs, visual diffs and accessibility audits",
   "type": "module",
