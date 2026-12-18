@@ -120,6 +120,13 @@ happened and is still on the CDN, so the tool returns the link and says
 why. A `full_page` capture of a long page will usually hit this — pass
 `format: "jpeg"` or `full_page: false` to get it inline instead.
 
+**A capture with nothing in it says so.** From 1.18.0 the server passes on what
+the API measured about the image. If a page rendered blank - a consent wall, a
+bot check, content that arrived too late - the tool says so in words, because a
+model cannot tell a blank PNG from a real one and will describe it at length. It
+also says when the page had text, which is what separates "the capture failed"
+from "the page is empty".
+
 **A very tall capture says so.** A full-page shot of a long page can be
 20,000 px tall and 375 px wide; a client fits that to the view and the
 model receives something about 47 px across, with no way to tell that it

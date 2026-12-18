@@ -15,7 +15,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 
-const VERSION = "1.17.0";
+const VERSION = "1.18.0";
 const API_KEY = process.env.GETSNAP_API_KEY;
 const BASE_URL = process.env.GETSNAP_BASE_URL ?? "https://api.getsnap.dev";
 
@@ -147,6 +147,50 @@ function legibilityNote(size: Size | null): string {
   );
 }
 
+/**
+ * What the API measured about the image, said plainly.
+ *
+ * From getsnap-api 1.27.0 every capture carries an `integrity` object.
+ * A model cannot tell a blank PNG from a real one - it will describe
+ * an empty image confidently and at length - so when the server has
+ * already decided the image is empty, saying so is worth more than
+ * any number of pixels.
+ *
+ * Returns "" for a capture with nothing wrong with it, and for a
+ * server too old to report, because a tool that annotates every
+ * normal result teaches the reader to skip the annotation.
+ */
+function integrityNote(integrity: unknown): string {
+  if (!integrity || typeof integrity !== "object") return "";
+  const i = integrity as Record<string, unknown>;
+  const parts: string[] = [];
+
+  if (i.blank === true) {
+    const textLen = typeof i.page_text_len === "number" ? i.page_text_len : -1;
+    parts.push(
+      "\n\nWARNING: this capture is a single flat colour - there is nothing in the image. " +
+      (textLen > 0
+        ? `The page itself had ${textLen} characters of text, so the capture failed rather than the page being empty. ` +
+          "Something stopped it rendering: a consent wall, a bot check, or content that arrives after we stopped waiting. " +
+          "Try again with a delay, or treat this as a failure - do not describe the image."
+        : "The page also had no text, so it may genuinely be empty. Either way, do not describe the image."),
+    );
+  }
+
+  const tail = i.blank_tail;
+  if (tail && typeof tail === "object") {
+    const tl = tail as Record<string, unknown>;
+    const pct = typeof tl.fraction === "number" ? Math.round(tl.fraction * 100) : "?";
+    parts.push(
+      `\n\nNote: the bottom ${String(tl.rows)}px of this capture are empty, starting at row ` +
+      `${String(tl.starts_at)} - ${String(pct)}% of the image. A browser cannot paint a surface ` +
+      "taller than 16,384px, so a very long page loses its end. What is above that row is real; " +
+      "what is below it is missing, not blank by design.",
+    );
+  }
+  return parts.join("");
+}
+
 /** Fetch a rendered capture back so it can be handed to the model. */
 async function inlineImage(
   url: string,
@@ -251,11 +295,17 @@ server.registerTool(
         content: [{
           type: "text" as const,
           text: `${note}\n\nThe image was too large to inline (over ${Math.round(MAX_INLINE_BYTES / 1e6)}MB). ` +
-            "It is at the URL above. Re-run with format \"jpeg\", a smaller viewport, or full_page off to get it inline.",
+            "It is at the URL above. Re-run with format \"jpeg\", a smaller viewport, or full_page off to get it inline." +
+            integrityNote(out.integrity),
         }],
       };
     }
-    return { content: [got.block, { type: "text" as const, text: note + legibilityNote(got.size) }] };
+    return {
+      content: [
+        got.block,
+        { type: "text" as const, text: note + legibilityNote(got.size) + integrityNote(out.integrity) },
+      ],
+    };
   },
 );
 

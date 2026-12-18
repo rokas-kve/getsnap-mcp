@@ -126,6 +126,15 @@ function reply(path, sent) {
   // missing: that is a result the caller has to be told about, not an
   // error.
   const res = { url: `${base}/img/${sent.full_page ? "375x20694" : "1280x720"}.png`, cached: false, request_id: "req_contract" };
+  // integrity, as getsnap-api 1.27.0 sends it. The URL chooses the case
+  // so one stub can serve a good capture, a blank one and a truncated one.
+  if (String(sent.url).includes("blank")) {
+    res.integrity = { blank: true, blank_stdev: 0, page_text_len: 1840 };
+  } else if (sent.full_page) {
+    res.integrity = { blank: false, blank_tail: { starts_at: 16384, rows: 4310, fraction: 0.208, height: 20694, at_least: false } };
+  } else {
+    res.integrity = { blank: false };
+  }
   if (Array.isArray(sent.crops)) {
     res.crops = sent.crops.map((c, i) =>
       c.selector === "#nope"
@@ -221,6 +230,33 @@ const asked = text(await client.callTool({
 assert.ok(asked.length > 0);
 assert.equal(seen["/v1/screenshot"].lazy_load, true, "an explicit lazy_load must be honoured without full_page");
 
+// --- integrity reaches the model --------------------------------------
+// A model cannot tell a blank PNG from a real one. It will describe an
+// empty image at length and with confidence, which is the failure the
+// detection exists to stop - so the words have to reach it, not just
+// the pixels.
+const blankShot = text(await client.callTool({
+  name: "capture_screenshot",
+  arguments: { url: "https://blank.example" },
+}));
+assert.match(blankShot, /WARNING: this capture is a single flat colour/, `a blank capture must say so:\n${blankShot}`);
+assert.match(blankShot, /1840 characters of text/, `the text length is what distinguishes a failure from an empty page:\n${blankShot}`);
+assert.match(blankShot, /do not describe the image/, `the model needs telling what to do, not just what happened:\n${blankShot}`);
+
+const tallShot = text(await client.callTool({
+  name: "capture_screenshot",
+  arguments: { url: "https://tall.example", full_page: true },
+}));
+assert.match(tallShot, /bottom 4310px of this capture are empty, starting at row 16384/, `a truncated capture must say where it stops:\n${tallShot}`);
+assert.doesNotMatch(tallShot, /WARNING: this capture is a single flat colour/, `a truncated capture is not a blank one:\n${tallShot}`);
+
+const fineShot = text(await client.callTool({
+  name: "capture_screenshot",
+  arguments: { url: "https://normal.example" },
+}));
+assert.doesNotMatch(fineShot, /WARNING/, `an ordinary capture must not be annotated:\n${fineShot}`);
+assert.doesNotMatch(fineShot, /Note: the bottom/, `an ordinary capture has no tail:\n${fineShot}`);
+
 // --- capture_regions --------------------------------------------------
 const regions = await client.callTool({
   name: "capture_regions",
@@ -244,4 +280,4 @@ assert.equal(seen["/v1/screenshot"].crops[0].name, "hero", "order must be preser
 
 await client.close();
 stub.close();
-console.log("ok - 32 contract assertions against the API's documented response shapes");
+console.log("ok - 39 contract assertions against the API's documented response shapes");
