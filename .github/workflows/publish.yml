@@ -133,3 +133,34 @@ jobs:
         run: |
           echo "npm:      https://www.npmjs.com/package/getsnap-mcp/v/${VERSION:-?}"
           echo "registry: https://registry.modelcontextprotocol.io/v0.1/servers?search=dev.getsnap"
+
+      - name: Reminder - cut the mcprush release NOW, with a note
+        if: success()
+        run: |
+          echo "::warning title=mcprush release note::Cut ${VERSION:-this version} in the mcprush studio now, before their tracker files it."
+          cat <<'TXT'
+
+          ----------------------------------------------------------------
+          mcprush: there is a short window to attach a release note.
+
+          mcprush files a release automatically when it notices a new npm
+          version, and an auto-filed release has NO note and cannot be
+          given one afterwards - the Add-new-release form refuses a
+          version that has already shipped, and the row has no edit
+          control. 1.16.2, 1.20.0 and 1.20.1 are all permanently blank
+          for exactly this reason.
+
+          So do it now, not later:
+
+            https://mcprush.com  ->  Studio  ->  Releases
+            Add new release  ->  MCP server
+            Listing:  Getsnap
+            Version:  the version THAT JUST SHIPPED - not the number the
+                      form pre-fills, which is the next one and does not
+                      exist on npm
+            What changed:  what a buyer should know, in a sentence or two
+
+          Then check the listing shows it:
+            https://mcprush.com/to/getsnap-mcp
+          ----------------------------------------------------------------
+          TXT
