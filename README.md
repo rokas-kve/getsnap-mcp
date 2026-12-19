@@ -4,9 +4,11 @@
 [![dev.getsnap/getsnap — listed on Serverdex](https://serverdex.io/brand/badge.svg)](https://serverdex.io/server/dev-getsnap-getsnap?utm_source=badge)
 
 Official [MCP](https://modelcontextprotocol.io) server for
-[getSnap.dev](https://getsnap.dev). Gives Claude and other agents the
-ability to capture a web page, render one as a PDF, compare two pages
-and audit one for accessibility.
+[getSnap.dev](https://getsnap.dev). Gives Claude and other agents seven
+tools: capture a web page, capture several named regions of one in a
+single call, render a PDF, record a page as a scrolling video, compare
+two pages visually, audit one for accessibility, and check the credits
+left on your key.
 
 The capture tools return **the image itself**, not a link to it. A model
 can look at the page it just asked for, so "screenshot this and tell me
